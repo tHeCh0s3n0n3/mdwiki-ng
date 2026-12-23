@@ -5,7 +5,7 @@ config.keepOriginalSource = false;
 config.autoReplaceSvg = true;
 config.observeMutations = true;
 
-import { faMoon, faSun, faAngleDown} from '@fortawesome/free-solid-svg-icons'
+import { faMoon, faSun, faAngleDown, faFolderOpen } from '@fortawesome/free-solid-svg-icons';
 
-library.add(faMoon, faSun, faAngleDown);
+library.add(faMoon, faSun, faAngleDown, faFolderOpen);
 dom.watch();

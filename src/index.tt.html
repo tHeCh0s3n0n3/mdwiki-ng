@@ -46,6 +46,31 @@
         .skip-nav-link:focus {
             transform: translateY(1rem);
         }
+        .local-dropzone {
+            border: 2px dashed rgba(128, 128, 128, 0.45);
+            transition: border-color 150ms ease, background-color 150ms ease;
+        }
+        body.mdwiki-dragover .local-dropzone,
+        .local-dropzone:hover {
+            border-color: var(--primary-color);
+        }
+        body:not(.dark-mode) {
+            --lm-button-primary-text-color: var(--lm-button-text-color);
+            --lm-button-primary-text-color-hover: var(--lm-button-text-color-hover);
+            --lm-button-primary-text-color-focus: var(--lm-button-text-color-focus);
+        }
+        body.dark-mode {
+            --dm-button-primary-bg-color: var(--blue-color-dark);
+            --dm-button-primary-bg-color-hover: #1266b3;
+            --dm-button-primary-bg-color-focus: var(--blue-color-dark);
+            --dm-button-primary-border-color: var(--blue-color-dark);
+            --dm-button-primary-border-color-hover: #1266b3;
+            --dm-button-primary-border-color-focus: #1266b3;
+        }
+        body.dark-mode.mdwiki-dragover .local-dropzone,
+        body.dark-mode .local-dropzone:hover {
+            border-color: var(--blue-color-dark);
+        }
     </style>
     <script src="./js/app.js"></script>
     <!-- Halfmoon CSS -->
@@ -153,6 +178,9 @@
     </div>
     <!-- Page wrapper end -->
 
+    <!-- Hidden folder picker for file:// mode -->
+    <input type="file" id="mdwiki-ng_folder_input" webkitdirectory multiple style="display: none;" />
+
     <!-- Halfmoon JS -->
     <script type="text/javascript">
         window.mdwiking = new Object();
@@ -164,9 +192,34 @@
 
             window.addEventListener('hashchange', fetchPageFromHash, false);
 
-            // Get markdown files
-            main.fetchNavigation();
-            fetchPageFromHash();
+            const folderInput = document.getElementById('mdwiki-ng_folder_input');
+            if (folderInput) {
+                folderInput.addEventListener('change', (e) => {
+                    main.loadLocalFileList(e.target.files);
+                });
+            }
+
+            if (main.isLocalFileMode()) {
+                window.addEventListener('dragover', (e) => {
+                    e.preventDefault();
+                    document.body.classList.add('mdwiki-dragover');
+                });
+                window.addEventListener('dragleave', (e) => {
+                    if (e.relatedTarget === null) {
+                        document.body.classList.remove('mdwiki-dragover');
+                    }
+                });
+                window.addEventListener('drop', (e) => {
+                    e.preventDefault();
+                    document.body.classList.remove('mdwiki-dragover');
+                    main.loadDroppedItems(e.dataTransfer);
+                });
+                main.initLocalFileMode();
+            } else {
+                // Get markdown files over HTTP(S)
+                main.fetchNavigation();
+                fetchPageFromHash();
+            }
         });
 
         function fetchPageFromHash() {
@@ -174,7 +227,7 @@
             var fileToFetch = "index.md";
             if (hash !== null) {
                 // we have a path to work with
-                if (hash[0] === '!' && hash[1] !== hash[2]) {
+                if (hash[0] === '!' && hash.length > 1 && !hash.startsWith('!//')) {
                     // We have a properly formatted url
                     fileToFetch = hash.substring(1);
                 }
@@ -195,10 +248,14 @@
             }
         }
 
+        window.mdwiking.fetchPageFromHash = fetchPageFromHash;
+        window.mdwiking.openFolder = function() {
+            main.openLocalFolderPicker();
+        };
         window.mdwiking.toggleDarkMode = function() {
             halfmoon.toggleDarkMode();
             main.renderDarkModeButton();
-        }
+        };
     </script>
 </body>
 
