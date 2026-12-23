@@ -1,9 +1,6 @@
 const path = require('path');
-const MiniCssExtractPlugin = require('mini-css-extract-plugin');
 const TerserPlugin = require('terser-webpack-plugin');
-const HtmlWebpackPlugin = require('html-webpack-plugin');
-const HTMLInlineCSSWebpackPlugin = require('html-inline-css-webpack-plugin').default; // Require the plugin
-const HTMLInlineJSWebpackPlugin = require('html-inline-script-webpack-plugin');
+const HtmlBundlerPlugin = require('html-bundler-webpack-plugin');
 
 const PATHS = {
   src: path.join(__dirname, 'src'),
@@ -14,33 +11,40 @@ const PATHS = {
 };
 
 module.exports = {
-  entry: path.join(PATHS.src, 'js', 'app.js'),
   //mode: 'development',
   mode: 'production',
   output: {
-    publicPath: PATHS.dist,
-    path: PATHS.build,
-    filename: 'bundle.js',
+    path: PATHS.dist,
   },
   plugins: [
-    new MiniCssExtractPlugin(),
-    new HtmlWebpackPlugin(
-      {
-        inject: true,
-        title: "MDWiki-ng",
-        template: path.join(PATHS.src, 'index.tt.html'),
-        filename: path.join(PATHS.dist, 'index.html'),
-        minify: {
-          collapseWhitespace: true,
-          keepClosingSlash: true,
-          removeComments: true,
+    new HtmlBundlerPlugin({
+      entry: {
+        index: {
+          import: path.join(PATHS.src, 'index.tt.html'),
+          data: {
+            title: 'MDWiki-ng',
+          },
         },
-      }),
-    new HTMLInlineCSSWebpackPlugin(),
-    new HTMLInlineJSWebpackPlugin(
-      {
-        scriptMatchPattern: [ /^bundle\.js$/ ]
-      }),
+      },
+      js: {
+        inline: true,
+      },
+      css: {
+        inline: true,
+      },
+      sources: [
+        {
+          tag: 'link',
+          attributes: ['href'],
+          filter: ({ value }) => value !== 'favicon.ico' && value !== 'main.css',
+        },
+      ],
+      minify: {
+        collapseWhitespace: true,
+        keepClosingSlash: true,
+        removeComments: true,
+      },
+    }),
   ],
   module: {
     rules: [
@@ -51,7 +55,6 @@ module.exports = {
       {
         test: /\.css$/,
         use: [
-          MiniCssExtractPlugin.loader,
           {
             loader: 'css-loader',
             options: {
@@ -63,21 +66,14 @@ module.exports = {
       },
       {
         test: /\.(jpe?g|svg|gif|png|eot|woff2?|otf|ttf)$/,
-        use: [
-          {
-            loader: 'file-loader',
-            options: {
-              outputPath: PATHS.dist
-            }
-          },
-        ],
+        type: 'asset/inline',
       },
     ],
   },
   optimization: {
     minimize: true,
     minimizer: [
-      new TerserPlugin ({
+      new TerserPlugin({
         extractComments: false,
         parallel: true,
       }),
