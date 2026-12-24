@@ -2,7 +2,332 @@ import { cleanUrl, escape } from './helpers.js';
 require('./fontawesome.js');
 
 var main = {
+    localFiles: null,
+    localRootName: "",
+    localObjectUrls: new Map(),
+    currentPagePath: "index.md",
+
+    isLocalFileMode: function() {
+        return window.location.protocol === "file:";
+    },
+
+    normalizePath: function(rawPath) {
+        if (!rawPath) {
+            return "";
+        }
+        let cleaned = rawPath.split("#")[0].split("?")[0].replace(/\\/g, "/");
+        try {
+            cleaned = decodeURIComponent(cleaned);
+        } catch (e) {
+            // Keep original path if percent-encoding is malformed
+        }
+        const parts = cleaned.split("/");
+        const resolved = [];
+        for (const part of parts) {
+            if (!part || part === ".") {
+                continue;
+            }
+            if (part === "..") {
+                resolved.pop();
+            } else {
+                resolved.push(part);
+            }
+        }
+        return resolved.join("/");
+    },
+
+    resolveRelativePath: function(href, fromPagePath) {
+        if (!href) {
+            return "";
+        }
+        if (href.startsWith("/")) {
+            return main.normalizePath(href);
+        }
+        const baseDir = (fromPagePath || "").includes("/")
+            ? fromPagePath.slice(0, fromPagePath.lastIndexOf("/") + 1)
+            : "";
+        return main.normalizePath(baseDir + href);
+    },
+
+    isExternalUrl: function(href) {
+        if (!href) {
+            return false;
+        }
+        if (href.startsWith("#")) {
+            return false;
+        }
+        if (href.startsWith("//")) {
+            return true;
+        }
+        if (/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(href)) {
+            if (main.isLocalFileMode()) {
+                return true;
+            }
+            try {
+                const url = new URL(href, window.location.href);
+                return url.origin !== window.location.origin;
+            } catch (e) {
+                return true;
+            }
+        }
+        return false;
+    },
+
+    clearLocalFiles: function() {
+        main.localObjectUrls.forEach(objectUrl => {
+            URL.revokeObjectURL(objectUrl);
+        });
+        main.localObjectUrls.clear();
+        main.localFiles = null;
+        main.localRootName = "";
+    },
+
+    getLocalFile: function(relPath) {
+        if (!main.localFiles) {
+            return null;
+        }
+        const normalized = main.normalizePath(relPath);
+        if (main.localFiles.has(normalized)) {
+            return main.localFiles.get(normalized);
+        }
+        const lower = normalized.toLowerCase();
+        for (const [key, file] of main.localFiles.entries()) {
+            if (key.toLowerCase() === lower) {
+                return file;
+            }
+        }
+        return null;
+    },
+
+    getLocalObjectUrl: function(relPath) {
+        const normalized = main.normalizePath(relPath);
+        if (main.localObjectUrls.has(normalized)) {
+            return main.localObjectUrls.get(normalized);
+        }
+        const file = main.getLocalFile(normalized);
+        if (!file) {
+            return null;
+        }
+        const objectUrl = URL.createObjectURL(file);
+        main.localObjectUrls.set(normalized, objectUrl);
+        return objectUrl;
+    },
+
+    openLocalFolderPicker: function() {
+        const input = document.getElementById("mdwiki-ng_folder_input");
+        if (input) {
+            input.value = "";
+            input.click();
+        }
+    },
+
+    setLocalFilesMap: function(fileMap, rootName) {
+        main.clearLocalFiles();
+        main.localFiles = fileMap;
+        main.localRootName = rootName || "MDWiki-ng";
+
+        main.fetchNavigation();
+        if (window.mdwiking && typeof window.mdwiking.fetchPageFromHash === "function") {
+            window.mdwiking.fetchPageFromHash();
+        } else {
+            main.fetchPage("index.md");
+        }
+    },
+
+    loadLocalFileList: function(fileList) {
+        if (!fileList || fileList.length === 0) {
+            return;
+        }
+        const fileMap = new Map();
+        let rootName = "";
+        for (let i = 0; i < fileList.length; i++) {
+            const file = fileList[i];
+            const rel = (file.webkitRelativePath || file.name).replace(/\\/g, "/");
+            const firstSlash = rel.indexOf("/");
+            let key = rel;
+            if (firstSlash !== -1) {
+                if (!rootName) {
+                    rootName = rel.slice(0, firstSlash);
+                }
+                key = rel.slice(firstSlash + 1);
+            }
+            const normalized = main.normalizePath(key);
+            if (normalized) {
+                fileMap.set(normalized, file);
+            }
+        }
+        main.setLocalFilesMap(fileMap, rootName || "Local Wiki");
+    },
+
+    readAllDirectoryEntries: function(directoryReader) {
+        return new Promise((resolve, reject) => {
+            const entries = [];
+            const readBatch = () => {
+                directoryReader.readEntries(batch => {
+                    if (batch.length === 0) {
+                        resolve(entries);
+                    } else {
+                        entries.push(...batch);
+                        readBatch();
+                    }
+                }, reject);
+            };
+            readBatch();
+        });
+    },
+
+    collectEntryFiles: async function(entry, prefix, fileMap) {
+        if (entry.isFile) {
+            const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+            const normalized = main.normalizePath(prefix + entry.name);
+            if (normalized) {
+                fileMap.set(normalized, file);
+            }
+        } else if (entry.isDirectory) {
+            const reader = entry.createReader();
+            const children = await main.readAllDirectoryEntries(reader);
+            for (const child of children) {
+                await main.collectEntryFiles(child, prefix + entry.name + "/", fileMap);
+            }
+        }
+    },
+
+    loadDroppedItems: async function(dataTransfer) {
+        if (!dataTransfer) {
+            return;
+        }
+        const items = dataTransfer.items;
+        if (items && items.length > 0 && typeof items[0].webkitGetAsEntry === "function") {
+            const entries = [];
+            for (let i = 0; i < items.length; i++) {
+                const entry = items[i].webkitGetAsEntry();
+                if (entry) {
+                    entries.push(entry);
+                }
+            }
+            if (entries.length > 0) {
+                const fileMap = new Map();
+                let rootName = "Local Wiki";
+                if (entries.length === 1 && entries[0].isDirectory) {
+                    rootName = entries[0].name;
+                    const reader = entries[0].createReader();
+                    const children = await main.readAllDirectoryEntries(reader);
+                    for (const child of children) {
+                        await main.collectEntryFiles(child, "", fileMap);
+                    }
+                } else {
+                    for (const entry of entries) {
+                        await main.collectEntryFiles(entry, "", fileMap);
+                    }
+                }
+                if (fileMap.size > 0) {
+                    main.setLocalFilesMap(fileMap, rootName);
+                    return;
+                }
+            }
+        }
+        if (dataTransfer.files && dataTransfer.files.length > 0) {
+            main.loadLocalFileList(dataTransfer.files);
+        }
+    },
+
+    initLocalFileMode: function() {
+        main.renderDefaultLocalNavbar("MDWiki-ng");
+        main.renderLocalFolderPrompt();
+    },
+
+    renderNavbarControls: function() {
+        let html = `<div class="navbar-content ml-auto">`;
+        if (main.isLocalFileMode()) {
+            html += `<button class="btn btn-action mr-5" type="button" aria-label="Open wiki folder" title="Open wiki folder" onclick="window.mdwiking.openFolder()">`;
+            html += `<i class="fas fa-folder-open" aria-hidden="true"></i>`;
+            html += `</button>`;
+        }
+        html += `<button class="btn btn-action" type="button" aria-label="Toggle dark mode" title="Toggle dark mode" onclick="window.mdwiking.toggleDarkMode()">`;
+        html += `<i id="mdwiki-ng_darkmode_icon" class="fas fa-moon" style="color: yellow;" aria-hidden="true"></i>`;
+        html += `</button>`;
+        html += `</div>`;
+        return html;
+    },
+
+    renderDefaultLocalNavbar: function(titleText) {
+        const safeTitle = escape(titleText || "MDWiki-ng", true);
+        window.document.title = titleText || "MDWiki-ng";
+        window.mdwiking.title = titleText || "MDWiki-ng";
+
+        let result = `<a href="#" class="navbar-brand">${safeTitle}</a>`;
+        result += main.renderNavbarControls();
+        document.getElementById("topNavbar").innerHTML = result;
+        main.renderDarkModeButton();
+    },
+
+    renderLocalFolderPrompt: function() {
+        const content = document.getElementById("content");
+        content.innerHTML = `
+            <div class="card text-center p-20 local-dropzone" id="mdwiki-ng_dropzone">
+                <h2 class="card-title">Open Local Wiki Folder</h2>
+                <p class="text-muted">
+                    Modern browsers block local HTML files from automatically reading sibling files on disk.
+                    Select or drop your wiki folder (containing <code>index.md</code> and/or <code>navigation.md</code>) to browse it directly from your filesystem.
+                </p>
+                <div class="mt-20">
+                    <button class="btn btn-primary btn-lg" type="button" onclick="window.mdwiking.openFolder()">
+                        <i class="fas fa-folder-open mr-5" aria-hidden="true"></i>
+                        Select Wiki Folder
+                    </button>
+                </div>
+                <p class="text-muted font-size-12 mt-15 mb-0">
+                    Tip: You can also drag and drop a folder anywhere onto this window.
+                </p>
+            </div>
+        `;
+    },
+
+    renderLocalNotFound: function(requestedPath) {
+        const mdFiles = Array.from(main.localFiles.keys())
+            .filter(p => p.toLowerCase().endsWith(".md"))
+            .sort();
+        const safePath = escape(requestedPath, true);
+        let listHtml = "";
+        if (mdFiles.length > 0) {
+            listHtml = `<p class="mt-15">Available Markdown files in <strong>${escape(main.localRootName, true)}</strong>:</p><ul>`;
+            mdFiles.forEach(filePath => {
+                const encodedHref = `#!/${filePath.split("/").map(encodeURIComponent).join("/")}`;
+                listHtml += `<li><a href="${encodedHref}" class="hyperlink-underline">${escape(filePath, true)}</a></li>`;
+            });
+            listHtml += `</ul>`;
+        } else {
+            listHtml = `<p class="text-muted">No <code>.md</code> files were found in the selected folder.</p>`;
+        }
+        document.getElementById("content").innerHTML = `
+            <div class="card p-20">
+                <h2 class="card-title">File not found: <code>${safePath}</code></h2>
+                ${listHtml}
+                <div class="mt-15">
+                    <button class="btn btn-primary" type="button" onclick="window.mdwiking.openFolder()">
+                        <i class="fas fa-folder-open mr-5" aria-hidden="true"></i>
+                        Select Another Folder
+                    </button>
+                </div>
+            </div>
+        `;
+    },
+
     fetchNavigation: function() {
+        if (main.isLocalFileMode()) {
+            const navFile = main.getLocalFile("navigation.md");
+            if (!navFile) {
+                console.warn("navigation.md not found in selected local folder");
+                main.renderDefaultLocalNavbar(main.localRootName || "MDWiki-ng");
+                return;
+            }
+            navFile.text().then(main.renderNavigation, function(reason) {
+                console.error("Failed to read local navigation.md, reason: " + reason);
+                main.renderDefaultLocalNavbar(main.localRootName || "MDWiki-ng");
+            });
+            return;
+        }
+
         fetch("navigation.md").then(function(resp) {
             if (!resp.ok) {
                 console.warn(`navigation.md not fetched [${resp.status} - ${resp.statusText}]`);
@@ -105,12 +430,8 @@ var main = {
 
         result += "</ul>";
 
-        // Add the Halfmoon darkmode toggle button
-        result += `<div class="navbar-content ml-auto">`;
-        result += `<button class="btn btn-action" type="button" aria-label="Toggle dark mode" onclick="window.mdwiking.toggleDarkMode()">`;
-        result += `<i id="mdwiki-ng_darkmode_icon" class="fas fa-moon" style="color: yellow;" area-hidden="true"></i>`;
-        result += `</button>`;
-        result += `</div>`;
+        // Add the Halfmoon darkmode toggle (and local folder picker button on file://)
+        result += main.renderNavbarControls();
 
         document.getElementById("topNavbar").innerHTML = result;
 
@@ -120,6 +441,9 @@ var main = {
 
     renderDarkModeButton: function() {
         const icon = document.body.querySelector("#mdwiki-ng_darkmode_icon");
+        if (!icon) {
+            return;
+        }
         if (document.body.classList.contains("dark-mode")) {
             icon.classList.remove("fa-moon");
             icon.classList.add("fa-sun");
@@ -138,18 +462,57 @@ var main = {
     },
 
     renderNavigationLink: function(token, linkClass, newWindow = true) {
-        const baseUrl = `${location.protocol}//${location.hostname}`;
-        const url = new URL(token.href, baseUrl);
-        if (`${url.protocol}//${url.hostname}` === baseUrl) {
-            // This is a sub-page, add the #!
-            return `<a href="#!${url.pathname}" class="${linkClass}">${token.text}</a>`;
+        if (!main.isExternalUrl(token.href)) {
+            if (token.href.startsWith("#")) {
+                return `<a href="${escape(token.href)}" class="${linkClass}">${token.text}</a>`;
+            }
+            const normalized = main.normalizePath(token.href);
+            const encodedHref = normalized.split("/").map(encodeURIComponent).join("/");
+            return `<a href="#!/${encodedHref}" class="${linkClass}">${token.text}</a>`;
         }
         else {
-            return `<a href="${url.href}" class="${linkClass}" target="${newWindow ? "_blank" : "_self"}">${token.text}</a>`
+            return `<a href="${escape(token.href)}" class="${linkClass}" target="${newWindow ? "_blank" : "_self"}">${token.text}</a>`;
         }
     },
 
     fetchPage: function(url) {
+        main.currentPagePath = main.normalizePath(url) || "index.md";
+
+        if (main.isLocalFileMode()) {
+            if (!main.localFiles) {
+                main.renderLocalFolderPrompt();
+                return;
+            }
+            let file = main.getLocalFile(main.currentPagePath);
+            if (!file && main.currentPagePath === "index.md") {
+                for (const fallback of ["home.md", "README.md"]) {
+                    const candidate = main.getLocalFile(fallback);
+                    if (candidate) {
+                        main.currentPagePath = fallback;
+                        file = candidate;
+                        break;
+                    }
+                }
+                if (!file) {
+                    const mdFiles = Array.from(main.localFiles.keys())
+                        .filter(p => p.toLowerCase().endsWith(".md"));
+                    if (mdFiles.length === 1) {
+                        main.currentPagePath = mdFiles[0];
+                        file = main.localFiles.get(mdFiles[0]);
+                    }
+                }
+            }
+            if (!file) {
+                main.renderLocalNotFound(main.currentPagePath);
+                return;
+            }
+            file.text().then(main.renderPage, function(reason) {
+                console.error(`Failed to read local file ${main.currentPagePath}, reason: ${reason}`);
+                main.renderLocalNotFound(main.currentPagePath);
+            });
+            return;
+        }
+
         fetch(url).then(function(resp) {
             resp.text().then(main.renderPage);
         });
@@ -190,16 +553,23 @@ var main = {
                                     ? ''
                                     : ` title="${title}"`;
 
-                const baseUrl = `${location.protocol}//${location.hostname}:${location.port}`;
-                const url = new URL(href, baseUrl);
-                const urlMatch = `${url.protocol}//${url.hostname}:${url.port}`;
-
-                if (urlMatch !== baseUrl) {
+                if (main.isExternalUrl(href)) {
                     return `<a href="${escape(href)}" target="_blank" class="hyperlink-underline"${titleAttrib}>${text}</a>`;
                 }
-                else {
-                    return `<a href="${escape(href)}" class="hyperlink-underline"${titleAttrib}>${text}</a>`;
+
+                if (main.isLocalFileMode() && !href.startsWith("#")) {
+                    const resolved = main.resolveRelativePath(href, main.currentPagePath);
+                    if (resolved.toLowerCase().endsWith(".md")) {
+                        const encodedHref = resolved.split("/").map(encodeURIComponent).join("/");
+                        return `<a href="#!/${encodedHref}" class="hyperlink-underline"${titleAttrib}>${text}</a>`;
+                    }
+                    const objectUrl = main.getLocalObjectUrl(resolved);
+                    if (objectUrl) {
+                        return `<a href="${objectUrl}" target="_blank" class="hyperlink-underline"${titleAttrib}>${text}</a>`;
+                    }
                 }
+
+                return `<a href="${escape(href)}" class="hyperlink-underline"${titleAttrib}>${text}</a>`;
             },
             codespan(code){
                 return `<code class="code">${code}</code>`;
@@ -237,7 +607,18 @@ var main = {
                 if (href === null) {
                     return text;
                 }
-                return `<img src="${href}" class="img-fluid" alt="${text}" title="${title}">`;
+                let src = href;
+                if (main.isLocalFileMode() && !main.isExternalUrl(href) && !href.startsWith("data:")) {
+                    const resolved = main.resolveRelativePath(href, main.currentPagePath);
+                    const objectUrl = main.getLocalObjectUrl(resolved);
+                    if (objectUrl) {
+                        src = objectUrl;
+                    }
+                }
+                const titleAttrib = (title === null || title === undefined)
+                                    ? ''
+                                    : ` title="${escape(title, true)}"`;
+                return `<img src="${src}" class="img-fluid" alt="${escape(text || '', true)}"${titleAttrib}>`;
             },
             list(body, isOrdered, startNumber){
                 const type = isOrdered ? "ol" : "ul";
@@ -278,9 +659,11 @@ var main = {
             smartypants: true,
         });
         const tokens = marked.lexer(text);
-        if (tokens[0].type === "heading") {
+        if (tokens.length > 0 && tokens[0].type === "heading") {
             // also change the title to the new heading
-            window.document.title = `${tokens[0].text} :: ${window.mdwiking.title}`;
+            window.document.title = window.mdwiking.title
+                ? `${tokens[0].text} :: ${window.mdwiking.title}`
+                : tokens[0].text;
         }
         document.getElementById("content").innerHTML
                     = marked.parse(text);
