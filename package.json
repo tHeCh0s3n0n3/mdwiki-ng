@@ -1,6 +1,6 @@
 {
   "name": "mdwiki-ng",
-  "version": "1.2.10",
+  "version": "1.2.11",
   "description": "MDWiki - Next Generation",
   "main": "main.js",
   "scripts": {
