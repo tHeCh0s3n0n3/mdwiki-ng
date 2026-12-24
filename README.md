@@ -24,6 +24,6 @@ The following is done slightly differently
 * Everything is built into the `index.html`. __No external dependencies__ at all (not even from CDNs)
 * All linked files __must__ be at the same directory level as/lower than `index.html`. You cannot link to a file elsewhere in the directory structure.
 
-Limitations
------------
-Unlike the original MDWiki, MDWiki-ng is _not_ designed to be run on your local machine. This is because most browsers now block files opened with the file:// scheme from being able to load other files from disk (ex: `navigation.md`, `index.md`, etc.). You can of course override this behavior, however __this is not recommended__ as it will make your browser __less__ secure.
+Local Filesystem Usage (`file://`)
+----------------------------------
+Because modern browsers block local HTML files opened over `file://` from silently reading neighboring files on disk, MDWiki-ng automatically detects `file://` mode and prompts you to select (or drag and drop) your wiki folder. Once selected, MDWiki-ng reads `navigation.md`, `index.md` (with fallback to `home.md` / `README.md`), linked Markdown pages in subdirectories, and local images directly from that folder without needing a web server or insecure browser flags. When hosted over `http://` or `https://`, MDWiki-ng fetches Markdown files automatically as usual.
