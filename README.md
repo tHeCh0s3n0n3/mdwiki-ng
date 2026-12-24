@@ -1,7 +1,7 @@
 MDWiki-ng
 ---------
 
-[![CodeQL](https://github.com/tHeCh0s3n0n3/mdwiki-ng/actions/workflows/codeql-analysis.yml/badge.svg)](https://github.com/tHeCh0s3n0n3/mdwiki-ng/actions/workflows/codeql-analysis.yml)
+[![CodeQL](https://github.com/tHeCh0s3n0n3/mdwiki-ng/actions/workflows/codeql-analysis.yml/badge.svg)](https://github.com/tHeCh0s3n0n3/mdwiki-ng/actions/workflows/codeql-analysis.yml) [![Build](https://github.com/tHeCh0s3n0n3/mdwiki-ng/actions/workflows/build_mdwiki-ng.yml/badge.svg)](https://github.com/tHeCh0s3n0n3/mdwiki-ng/actions/workflows/build_mdwiki-ng.yml)
 
 This is a reimagining of [Dynalon's mdwiki project](https://github.com/Dynalon/mdwiki) which has served me well for a while but has become unmaintained.
 
